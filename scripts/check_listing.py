@@ -265,6 +265,23 @@ def repo_from_url(url: str) -> tuple[str, str] | None:
     return m.group(1), m.group(2).rstrip("/")
 
 
+def declared_license(owner: str, name: str) -> str | None:
+    """CC identifier from a `License: <id>` first line in the LICENSE file.
+
+    GitHub reports NOASSERTION for Debian-style license files that wrap the
+    full Creative Commons text, so read the file's own declaration instead.
+    """
+    data = gh_get(f"/repos/{owner}/{name}/license")
+    if not data or not data.get("content"):
+        return None
+    import base64
+    lines = base64.b64decode(data["content"]).decode("utf-8", errors="replace").splitlines()
+    if not lines or not lines[0].startswith("License:"):
+        return None
+    declared = lines[0].removeprefix("License:").strip()
+    return declared if declared in CC_LICENSES else None
+
+
 def check_software(e: Entry, f: Findings, *, allow_cc: bool = False, hacs: str | None = None) -> None:
     repo = repo_from_url(e.url)
     if repo is None:
@@ -294,6 +311,8 @@ def check_software(e: Entry, f: Findings, *, allow_cc: bool = False, hacs: str |
             f.err(e, f"Repository created {created[:10]} — must be at least 6 months old.")
     # license
     spdx = ((data.get("license") or {}).get("spdx_id") or "")
+    if allow_cc and spdx == "NOASSERTION":
+        spdx = declared_license(owner, name) or spdx
     accepted = OSI_LICENSES | (CC_LICENSES if allow_cc else set())
     if not spdx or spdx in {"NOASSERTION", "Other"}:
         f.err(e, "No detectable open-source license.")
